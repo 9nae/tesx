@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <title>จำลอง Gacha จาก Google Sheets</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #f0f2f5;
+      margin: 0;
+      padding: 20px;
+    }
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+      padding: 20px;
+    }
+    h1 {
+      text-align: center;
+      color: #333;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .controls input, .controls button {
+      padding: 8px 12px;
+      font-size: 16px;
+    }
+    .controls button {
+      background-color: #4CAF50;
+      color: white;
+      border: none;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    .controls button:hover {
+      background-color: #45a049;
+    }
+    .loading {
+      text-align: center;
+      color: #666;
+    }
+    .results {
+      margin-top: 20px;
+    }
+    .result-item {
+      padding: 8px;
+      border-bottom: 1px solid #eee;
+    }
+    .result-item:nth-child(even) {
+      background-color: #f9f9f9;
+    }
+    .highlight {
+      color: #e91e63;
+      font-weight: bold;
+    }
+    .summary {
+      margin-top: 20px;
+      padding: 10px;
+      background-color: #e3f2fd;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>จำลอง Gacha จาก Google Sheets</h1>
+    <div class="controls">
+      <input type="number" id="rollCount" value="100" min="1" />
+      <button onclick="simulate()">สุ่มเลย!</button>
+      <button onclick="clearResults()">ล้างผลลัพธ์</button>
+    </div>
+    <div id="status"></div>
+    <div class="summary" id="summary"></div>
+    <div class="results" id="results"></div>
+  </div>
+
+  <script>
+    let gachaData = [];
+
+    // ดึงข้อมูลจาก Google Sheets
+    async function loadGachaData() {
+      document.getElementById("status").innerHTML = '<div class="loading">กำลังโหลดข้อมูล...</div>';
+      try {
+        // ใช้ลิงก์ CSV ของคุณที่ตั้งเป็น Public
+        const sheetUrl = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRNv20fE7pfi8agEy6H2tNE3VNMiPQ0szze02Rn2euRVo6SXR1uxLEkCfvySs8rvmKmaa5Mwx6zMg2C/pub?gid=89452294&single=true&output=csv";
+        const response = await fetch(sheetUrl);
+        const text = await response.text();
+        const lines = text.split("\n");
+
+        gachaData = [];
+        for (let i = 1; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line) continue;
+
+          const parts = line.split(",");
+          if (parts.length < 5) continue;
+
+          const name = parts[0].replace(/"/g, '').trim();
+          const label = parts[1].replace(/"/g, '').trim();
+          const rate = parseFloat(parts[2].replace(/"/g, '').replace("%", ""));
+          const count = parts[3].replace(/"/g, '').trim();
+          const created = parts[4].replace(/"/g, '').trim().toLowerCase() === "true";
+
+          if (!isNaN(rate)) {
+            gachaData.push({ name, label, rate, count, created });
+          }
+        }
+
+        document.getElementById("status").innerHTML = "";
+      } catch (e) {
+        console.error("Error loading ", e);
+        document.getElementById("status").innerHTML = '<div style="color:red;">ไม่สามารถโหลดข้อมูลได้ (อาจเกิดจาก CORS หรือการตั้งค่า sheet)</div>';
+      }
+    }
+
+    function simulate() {
+      if (gachaData.length === 0) {
+        alert("ยังไม่ได้โหลดข้อมูลจาก Google Sheets");
+        return;
+      }
+
+      const count = parseInt(document.getElementById("rollCount").value);
+      if (isNaN(count) || count <= 0) {
+        alert("กรุณากรอกจำนวนครั้งที่ถูกต้อง");
+        return;
+      }
+
+      // คำนวณผลรวมของ rate
+      let totalRate = 0;
+      for (const item of gachaData) {
+        totalRate += item.rate;
+      }
+
+      // สร้างช่วง weight สำหรับสุ่ม
+      let rdm = [];
+      let max = 0;
+      for (const item of gachaData) {
+        const b = max;
+        const c = max + item.rate;
+        let minCount, maxCount;
+        if (item.count.includes("-")) {
+          [minCount, maxCount] = item.count.split("-").map(Number);
+        } else {
+          minCount = maxCount = parseInt(item.count);
+        }
+        rdm.push({
+          base: b,
+          chance: c,
+          item: item,
+          minCount: minCount,
+          maxCount: maxCount
+        });
+        max = c;
+      }
+
+      // สุ่ม count ครั้ง
+      let results = {};
+      for (let i = 0; i < count; i++) {
+        const rand = Math.random() * max;
+        for (const v of rdm) {
+          if (rand > v.base && rand <= v.chance) {
+            const amount = Math.floor(Math.random() * (v.maxCount - v.minCount + 1)) + v.minCount;
+            const name = v.item.name;
+            if (!results[name]) {
+              results[name] = { label: v.item.label, total: 0 };
+            }
+            results[name].total += amount;
+            break;
+          }
+        }
+      }
+
+      // แสดงผล
+      let html = "";
+      let summaryHtml = `<h3>สรุปการสุ่ม ${count} ครั้ง</h3>`;
+      let rareCount = 0;
+
+      for (const name in results) {
+        const data = results[name];
+        const item = gachaData.find(i => i.name === name);
+        const isRare = item.rate <= 1; // ถือว่า rate <= 1% เป็นของหายาก
+        const highlightClass = isRare ? "highlight" : "";
+        html += `<div class="result-item"><span class="${highlightClass}">${data.label || name}</span>: ${data.total} ชิ้น</div>`;
+        if (isRare) rareCount++;
+      }
+
+      summaryHtml += `<p>ได้ของหายาก (เรท ≤1%) ทั้งหมด ${rareCount} ชิ้น</p>`;
+      document.getElementById("summary").innerHTML = summaryHtml;
+      document.getElementById("results").innerHTML = html;
+    }
+
+    function clearResults() {
+      document.getElementById("results").innerHTML = "";
+      document.getElementById("summary").innerHTML = "";
+    }
+
+    // โหลดข้อมูลเมื่อหน้าเว็บโหลดเสร็จ
+    window.onload = loadGachaData;
+  </script>
+</body>
+</html>
